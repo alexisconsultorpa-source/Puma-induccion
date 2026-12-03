@@ -1345,16 +1345,6 @@
       resultCard.scrollIntoView({ behavior: 'smooth' });
     }
 
-    function restoreCertificateVisibility(certEl) {
-      certEl.classList.add('hidden');
-      certEl.style.position = '';
-      certEl.style.left = '';
-      certEl.style.top = '';
-      certEl.style.width = '';
-      certEl.style.backgroundColor = '';
-      certEl.style.zIndex = '';
-    }
-
     async function generateAndUploadPDF() {
       const btnPrint = document.getElementById('btn-print');
       const uploadStatus = document.getElementById('upload-status');
@@ -1367,34 +1357,51 @@
       uploadStatus.className = 'text-xs font-semibold text-amber-700';
       uploadStatus.innerText = '⏳ Generando archivo PDF y enviando copia a Google Drive...';
 
+      let clone = null;
+
       try {
         if (GOOGLE_SCRIPT_URL && GOOGLE_SCRIPT_URL !== 'PEGA_AQUI_TU_URL_DE_GOOGLE_APPS_SCRIPT') {
-          // Hacer visible el certificado fuera de pantalla para que html2canvas capture todo con contenido real
-          certEl.classList.remove('hidden');
-          certEl.style.position = 'fixed';
-          certEl.style.left = '-10000px';
-          certEl.style.top = '0';
-          certEl.style.width = '816px';
-          certEl.style.backgroundColor = '#ffffff';
-          certEl.style.zIndex = '-1';
+          // Clonar el certificado y renderizarlo fuera de pantalla de forma limpia para html2canvas
+          clone = certEl.cloneNode(true);
+          clone.id = 'pdf-certificate-render-clone';
+          clone.classList.remove('hidden', 'print:block');
+          clone.style.display = 'block';
+          clone.style.visibility = 'visible';
+          clone.style.position = 'fixed';
+          clone.style.left = '-9999px';
+          clone.style.top = '0';
+          clone.style.width = '794px';
+          clone.style.backgroundColor = '#ffffff';
+          clone.style.color = '#1e293b';
+          clone.style.zIndex = '9999';
 
-          await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 150)));
+          document.body.appendChild(clone);
 
-          const opt = {
+          await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 250)));
+
+          const fileName = `Induccion_Puma_${lastEvaluationPayload.student.replace(/\s+/g, '_')}_${lastEvaluationPayload.dateVal}.pdf`;
+
+          const worker = html2pdf().set({
             margin: 8,
-            filename: `Induccion_Puma_${lastEvaluationPayload.student.replace(/\s+/g, '_')}_${lastEvaluationPayload.dateVal}.pdf`,
+            filename: fileName,
             image: { type: 'jpeg', quality: 0.96 },
-            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+            html2canvas: {
+              scale: 2,
+              useCORS: true,
+              allowTaint: true,
+              backgroundColor: '#ffffff',
+              scrollX: 0,
+              scrollY: 0,
+              windowWidth: 794
+            },
             jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }
-          };
+          }).from(clone);
 
-          const pdfDataUri = await html2pdf().set(opt).from(certEl).outputPdf('datauristring');
-          const pdfBase64 = pdfDataUri.split(',')[1];
+          const pdfDataUri = await worker.outputPdf('datauristring');
+          const pdfBase64 = pdfDataUri && pdfDataUri.includes(',') ? pdfDataUri.split(',')[1] : '';
 
-          restoreCertificateVisibility(certEl);
-
-          if (!pdfBase64 || pdfBase64.length < 200) {
-            throw new Error('El contenido del PDF generado está vacío.');
+          if (!pdfBase64 || pdfBase64.length < 1000) {
+            throw new Error('El PDF renderizado resultó vacío o incompleto.');
           }
 
           await fetch(GOOGLE_SCRIPT_URL, {
@@ -1404,7 +1411,7 @@
               'Content-Type': 'text/plain;charset=utf-8'
             },
             body: JSON.stringify({
-              fileName: opt.filename,
+              fileName: fileName,
               pdfBase64: pdfBase64,
               ...lastEvaluationPayload
             })
@@ -1413,16 +1420,17 @@
           uploadStatus.className = 'text-xs font-semibold text-pumaGreen';
           uploadStatus.innerText = '✓ PDF enviado automáticamente a la carpeta de Google Drive.';
         } else {
-          restoreCertificateVisibility(certEl);
           uploadStatus.className = 'text-xs font-semibold text-amber-700';
           uploadStatus.innerText = '⚠️ Falta configurar GOOGLE_SCRIPT_URL para el envío automático a Drive.';
         }
       } catch (err) {
-        restoreCertificateVisibility(certEl);
-        console.error('Error al subir PDF a Drive:', err);
+        console.error('Error al generar/subir PDF a Drive:', err);
         uploadStatus.className = 'text-xs font-semibold text-pumaRed';
-        uploadStatus.innerText = '⚠️ No se pudo conectar con Google Drive; se abrirá la descarga local del PDF.';
+        uploadStatus.innerText = `⚠️ Problema al generar/enviar el PDF a Drive (${err.message || err}); se abrirá la impresión local.`;
       } finally {
+        if (clone && clone.parentNode) {
+          clone.parentNode.removeChild(clone);
+        }
         btnPrint.disabled = false;
         btnPrint.classList.remove('opacity-70', 'cursor-not-allowed');
         // Abrir diálogo de impresión / guardado local en PDF
