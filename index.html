@@ -6,7 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Curso de Inducción a Puma Energy</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- Librería para generar el archivo PDF en segundo plano y enviarlo a Google Drive -->
+  <!-- Librería jsPDF oficial para generar el PDF directamente -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <!-- Librería html2pdf de respaldo -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <script>
     tailwind.config = {
@@ -1349,6 +1351,9 @@
     function resolveJsPdfConstructor() {
       if (window.jspdf && typeof window.jspdf.jsPDF === 'function') {
         return window.jspdf.jsPDF;
+      }
+      if (typeof window.jspdf === 'function') {
+        return window.jspdf;
       }
       if (typeof window.jsPDF === 'function') {
         return window.jsPDF;
