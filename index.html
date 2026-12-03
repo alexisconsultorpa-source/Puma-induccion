@@ -991,7 +991,7 @@
         </div>
 
         <!-- Botón Evaluar -->
-        <button type="button" id="btn-evaluate" onclick="evaluateExam()" class="w-full bg-pumaRed text-white py-3 rounded-xl font-bold text-lg hover:bg-red-700 shadow-lg transition">
+        <button type="button" onclick="evaluateExam()" class="w-full bg-pumaRed text-white py-3 rounded-xl font-bold text-lg hover:bg-red-700 shadow-lg transition">
           Calcular Calificación y Emitir Resultados
         </button>
       </form>
@@ -1005,8 +1005,8 @@
           <div class="text-sm font-semibold text-slate-500" id="result-status"></div>
         </div>
         <div class="flex flex-wrap items-center gap-3">
-          <button id="btn-print" onclick="window.print()" class="hidden bg-pumaGreen text-white px-6 py-3 rounded-lg font-bold hover:bg-emerald-700 shadow transition flex items-center space-x-2">
-            <span>🖨️ Imprimir / Guardar Comprobante Local</span>
+          <button id="btn-print" onclick="generateAndUploadPDF()" class="hidden bg-pumaGreen text-white px-6 py-3 rounded-lg font-bold hover:bg-emerald-700 shadow transition flex items-center space-x-2">
+            <span>🖨️ Generar PDF y Enviar a Google Drive</span>
           </button>
           <span id="upload-status" class="text-xs font-semibold text-slate-600"></span>
         </div>
@@ -1203,6 +1203,8 @@
       q20: 'a'  // Compartimientos vacíos, candados, restablecer ventas y firmar
     };
 
+    let lastEvaluationPayload = null;
+
     function getQuestionText(key) {
       const input = document.querySelector(`input[name="${key}"]`);
       if (!input) return key;
@@ -1220,133 +1222,7 @@
       return span ? span.innerText.trim() : value;
     }
 
-    // Genera un PDF directo con jsPDF (sin html2canvas) conteniendo solo encabezado y calificación total
-    function buildSummaryPdfBase64(payload) {
-      const jsPdfLib = window.jspdf && window.jspdf.jsPDF
-        ? window.jspdf.jsPDF
-        : (typeof jsPDF !== 'undefined' ? jsPDF : null);
-
-      if (!jsPdfLib) {
-        throw new Error('jsPDF no está disponible en el contexto actual.');
-      }
-
-      const doc = new jsPdfLib({ unit: 'mm', format: 'letter', orientation: 'portrait' });
-      const statusLabel = payload.scorePercentage >= 90 ? 'APROBADO' : 'NO APROBADO (Minimo 90%)';
-
-      // Encabezado institucional
-      doc.setFillColor(227, 24, 55); // Puma Red
-      doc.rect(14, 14, 188, 18, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(15);
-      doc.text('PUMA ENERGY - REGISTRO DE INDUCCION', 20, 23);
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'normal');
-      doc.text('Resumen Oficial de Datos del Encabezado y Calificacion Total', 20, 29);
-
-      // Bloque de datos del encabezado
-      let y = 44;
-      doc.setTextColor(30, 41, 59);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.text('DATOS DEL ENCABEZADO', 14, y);
-      y += 4;
-      doc.setDrawColor(0, 133, 61); // Puma Green
-      doc.setLineWidth(0.6);
-      doc.line(14, y, 202, y);
-
-      y += 9;
-      doc.setFontSize(10);
-      const headerRows = [
-        ['Colaborador:', payload.student],
-        ['Cargo:', payload.role],
-        ['Telefono Celular:', payload.phone],
-        ['Encargado de Capacitacion:', payload.instructor],
-        ['Estacion de Servicio:', payload.station],
-        ['Fecha de Capacitacion:', payload.dateVal]
-      ];
-
-      headerRows.forEach(([label, val]) => {
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(71, 85, 105);
-        doc.text(label, 16, y);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(15, 23, 42);
-        doc.text(String(val || '-'), 72, y);
-        y += 8;
-      });
-
-      // Bloque de calificación total
-      y += 6;
-      doc.setFillColor(240, 253, 244);
-      doc.setDrawColor(0, 133, 61);
-      doc.setLineWidth(0.5);
-      doc.roundedRect(14, y, 188, 34, 3, 3, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(30, 41, 59);
-      doc.text('CALIFICACION TOTAL OBTENIDA', 20, y + 10);
-
-      doc.setFontSize(20);
-      doc.setTextColor(payload.scorePercentage >= 90 ? 0 : 227, payload.scorePercentage >= 90 ? 133 : 24, payload.scorePercentage >= 90 ? 61 : 55);
-      doc.text(`${payload.scorePercentage}%  (${payload.correctCount} / ${payload.totalQuestions})`, 20, y + 23);
-
-      doc.setFontSize(10);
-      doc.setTextColor(30, 41, 59);
-      doc.text(`Estado: ${statusLabel}`, 120, y + 18);
-
-      const dataUri = doc.output('datauristring');
-      return dataUri && dataUri.includes(',') ? dataUri.split(',')[1] : '';
-    }
-
-    async function sendSummaryToDrive(payload) {
-      const uploadStatus = document.getElementById('upload-status');
-      uploadStatus.className = 'text-xs font-semibold text-amber-700';
-      uploadStatus.innerText = '⏳ Enviando resumen (encabezado y calificación total) a Google Drive...';
-
-      if (!GOOGLE_SCRIPT_URL || GOOGLE_SCRIPT_URL === 'PEGA_AQUI_TU_URL_DE_GOOGLE_APPS_SCRIPT') {
-        uploadStatus.className = 'text-xs font-semibold text-amber-700';
-        uploadStatus.innerText = '⚠️ Falta configurar GOOGLE_SCRIPT_URL para el envío automático a Drive.';
-        return;
-      }
-
-      try {
-        const pdfBase64 = buildSummaryPdfBase64(payload);
-        const safeName = String(payload.student || 'Colaborador').replace(/\s+/g, '_');
-        const fileName = `Resumen_Induccion_Puma_${safeName}_${payload.dateVal}.pdf`;
-
-        await fetch(GOOGLE_SCRIPT_URL, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: {
-            'Content-Type': 'text/plain;charset=utf-8'
-          },
-          body: JSON.stringify({
-            fileName,
-            pdfBase64,
-            student: payload.student,
-            role: payload.role,
-            phone: payload.phone,
-            instructor: payload.instructor,
-            station: payload.station,
-            dateVal: payload.dateVal,
-            correctCount: payload.correctCount,
-            totalQuestions: payload.totalQuestions,
-            scorePercentage: payload.scorePercentage
-          })
-        });
-
-        uploadStatus.className = 'text-xs font-semibold text-pumaGreen';
-        uploadStatus.innerText = '✓ Resumen enviado a Google Drive (encabezado y calificación total).';
-      } catch (err) {
-        console.error('Error al enviar resumen a Drive:', err);
-        uploadStatus.className = 'text-xs font-semibold text-pumaRed';
-        uploadStatus.innerText = `⚠️ No se pudo enviar a Drive (${err.message || err}).`;
-      }
-    }
-
-    async function evaluateExam() {
+    function evaluateExam() {
       // Validar datos de formulario
       const student = document.getElementById('input-student').value.trim();
       const role = document.getElementById('input-role').value.trim();
@@ -1392,19 +1268,21 @@
       const resultScore = document.getElementById('result-score');
       const resultStatus = document.getElementById('result-status');
       const btnPrint = document.getElementById('btn-print');
+      const uploadStatus = document.getElementById('upload-status');
 
       resultCard.classList.remove('hidden');
       resultScore.innerText = scorePercentage + '%';
+      uploadStatus.innerText = '';
 
       if (scorePercentage >= 90) {
         resultTitle.innerText = '¡Felicidades! Has Aprobado el Curso de Inducción';
         resultTitle.className = 'text-xl font-bold mb-2 text-pumaGreen';
-        resultDesc.innerText = `Has obtenido ${correctCount} de ${totalQuestions} respuestas correctas (${scorePercentage}%), superando el mínimo requerido (90%).`;
+        resultDesc.innerText = `Has obtenido ${correctCount} de ${totalQuestions} respuestas correctas (${scorePercentage}%), superando el mínimo requerido (90%). Ya puedes emitir tu Registro PDF y enviarlo a Google Drive.`;
         resultStatus.innerText = 'ESTADO: APROBADO';
         resultStatus.className = 'text-sm font-bold text-pumaGreen bg-emerald-100 px-3 py-1 rounded-full';
         btnPrint.classList.remove('hidden');
 
-        // Llenar Plantilla PDF para impresión local
+        // Llenar Plantilla PDF
         document.getElementById('pdf-student').innerText = student;
         document.getElementById('pdf-role').innerText = role;
         document.getElementById('pdf-phone').innerText = phone;
@@ -1417,6 +1295,7 @@
         document.getElementById('pdf-sign-role').innerText = `${role} / Primer Ingreso`;
         document.getElementById('pdf-sign-instructor').innerText = instructor;
 
+        // Poblar tabla de preguntas, respuestas y puntuación en el PDF
         const tbody = document.getElementById('pdf-questions-body');
         tbody.innerHTML = detailRows.map(row => {
           const badgeClass = row.isCorrect
@@ -1438,6 +1317,20 @@
             </tr>
           `;
         }).join('');
+
+        lastEvaluationPayload = {
+          student,
+          role,
+          phone,
+          instructor,
+          station,
+          dateVal,
+          correctCount,
+          totalQuestions,
+          scorePercentage,
+          detailRows
+        };
+
       } else {
         resultTitle.innerText = 'Calificación Insuficiente para Aprobar';
         resultTitle.className = 'text-xl font-bold mb-2 text-pumaRed';
@@ -1445,23 +1338,74 @@
         resultStatus.innerText = 'ESTADO: NO APROBADO (Mínimo 90%)';
         resultStatus.className = 'text-sm font-bold text-pumaRed bg-red-100 px-3 py-1 rounded-full';
         btnPrint.classList.add('hidden');
+        lastEvaluationPayload = null;
       }
-
-      // Enviar automáticamente al hacer clic en Calcular Calificación y Emitir Resultados
-      await sendSummaryToDrive({
-        student,
-        role,
-        phone,
-        instructor,
-        station,
-        dateVal,
-        correctCount,
-        totalQuestions,
-        scorePercentage
-      });
 
       // Scroll hacia el resultado
       resultCard.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function generateAndUploadPDF() {
+      const btnPrint = document.getElementById('btn-print');
+      const uploadStatus = document.getElementById('upload-status');
+      const certEl = document.getElementById('pdf-certificate');
+
+      if (!lastEvaluationPayload) return;
+
+      btnPrint.disabled = true;
+      btnPrint.classList.add('opacity-70', 'cursor-not-allowed');
+      uploadStatus.className = 'text-xs font-semibold text-amber-700';
+      uploadStatus.innerText = '⏳ Generando archivo PDF y enviando copia a Google Drive...';
+
+      try {
+        if (GOOGLE_SCRIPT_URL && GOOGLE_SCRIPT_URL !== 'PEGA_AQUI_TU_URL_DE_GOOGLE_APPS_SCRIPT') {
+          // Mostrar temporalmente el bloque del certificado para capturar el PDF en Base64
+          certEl.classList.remove('hidden');
+
+          const opt = {
+            margin: 8,
+            filename: `Induccion_Puma_${lastEvaluationPayload.student.replace(/\s+/g, '_')}_${lastEvaluationPayload.dateVal}.pdf`,
+            image: { type: 'jpeg', quality: 0.96 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }
+          };
+
+          const pdfDataUri = await html2pdf().set(opt).from(certEl).outputPdf('datauristring');
+          const pdfBase64 = pdfDataUri.split(',')[1];
+
+          certEl.classList.add('hidden');
+
+          await fetch(GOOGLE_SCRIPT_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: {
+              'Content-Type': 'text/plain;charset=utf-8'
+            },
+            body: JSON.stringify({
+              fileName: opt.filename,
+              pdfBase64: pdfBase64,
+              ...lastEvaluationPayload
+            })
+          });
+
+          uploadStatus.className = 'text-xs font-semibold text-pumaGreen';
+          uploadStatus.innerText = '✓ PDF enviado automáticamente a la carpeta de Google Drive.';
+        } else {
+          certEl.classList.add('hidden');
+          uploadStatus.className = 'text-xs font-semibold text-amber-700';
+          uploadStatus.innerText = '⚠️ Falta configurar GOOGLE_SCRIPT_URL para el envío automático a Drive.';
+        }
+      } catch (err) {
+        certEl.classList.add('hidden');
+        console.error('Error al subir PDF a Drive:', err);
+        uploadStatus.className = 'text-xs font-semibold text-pumaRed';
+        uploadStatus.innerText = '⚠️ No se pudo conectar con Google Drive; se abrirá la descarga local del PDF.';
+      } finally {
+        btnPrint.disabled = false;
+        btnPrint.classList.remove('opacity-70', 'cursor-not-allowed');
+        // Abrir diálogo de impresión / guardado local en PDF
+        window.print();
+      }
     }
   </script>
   <script>
